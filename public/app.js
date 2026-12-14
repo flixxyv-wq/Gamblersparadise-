@@ -1,32 +1,47 @@
-const socket=io({reconnection:true,reconnectionAttempts:Infinity});
-const $=id=>document.getElementById(id),icons=['🦊','🐸','🐼','👾','🐱','🦄','🤖','🐙'];let avatar='🦊',selfId=null,roomCode=null,room=null,answered=false,screen='home';
-const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-icons.forEach(e=>{let b=document.createElement('button');b.textContent=e;b.setAttribute('aria-label','Choose '+e);b.className=e===avatar?'selected':'';b.onclick=()=>{avatar=e;document.querySelectorAll('.avatars button').forEach(x=>x.classList.toggle('selected',x===b))};$('avatars').append(b)});
-$('name').value=localStorage.getItem('chaosName')||'';
-const shared=new URLSearchParams(location.search).get('room');if(shared)$('code').value=shared.toUpperCase().slice(0,6);
-function toast(s){$('toast').textContent=s;$('toast').classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('toast').classList.remove('show'),3000)}
-function show(id){screen=id;['home','lobby','game','finish'].forEach(s=>$(s).classList.toggle('hide',s!==id))}
-function enter(type){let name=$('name').value.trim()||'Player',code=$('code').value.trim().toUpperCase();localStorage.setItem('chaosName',name);if(type==='join'&&code.length!==6)return toast('Enter a 6-character room code');socket.emit(type,type==='join'?{name,avatar,code}:{name,avatar,rounds:6},res=>{if(!res?.ok)return toast(res?.error||'Unable to join');selfId=res.id;roomCode=res.code;localStorage.setItem('chaosSession',JSON.stringify({code:roomCode,id:selfId}));history.replaceState(null,'','?room='+roomCode);show('lobby')})}
-$('create').onclick=()=>enter('create');$('join').onclick=()=>enter('join');$('code').onkeydown=e=>{if(e.key==='Enter')enter('join')};
-$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(location.origin+'/?room='+roomCode);toast('Invite link copied!')}catch{toast('Room code: '+roomCode)}};
-$('start').onclick=()=>socket.emit('start');$('restart').onclick=()=>socket.emit('restart');
-document.querySelectorAll('[data-rounds]').forEach(b=>b.onclick=()=>socket.emit('rounds',Number(b.dataset.rounds)));
-function renderRoom(r){room=r;roomCode=r.code;let host=r.host===selfId;
- if(r.stage==='lobby'){if(screen!=='lobby')show('lobby');$('roomcode').textContent=r.code;$('count').textContent=r.players.length+'/12';$('players').innerHTML=r.players.map(p=>'<div class="person"><span>'+esc(p.avatar)+'</span>'+esc(p.name)+(p.id===r.host?'<small>👑 HOST</small>':'')+(!p.connected?'<small>OFFLINE</small>':'')+'</div>').join('');$('hostsettings').classList.toggle('hide',!host);$('start').classList.toggle('hide',!host);$('waiting').classList.toggle('hide',host);document.querySelectorAll('[data-rounds]').forEach(b=>b.classList.toggle('selected',+b.dataset.rounds===r.rounds))}
- else if(['intro','playing','results'].includes(r.stage)){if(screen!=='game')show('game');$('roundLabel').textContent='ROUND '+r.round+' / '+r.rounds;$('modeLabel').textContent=({reaction:'REACTION RUSH',math:'QUICK MATHS',colour:'COLOUR TRAP',number:'NUMBER HUNT',memory:'MEMORY MAYHEM',risk:'RISK RUSH'})[r.mode]||'GET READY';if(r.stage==='intro'){$('gamebody').innerHTML='<p class="eyebrow">⚡ NEXT CHALLENGE ⚡</p><h2>GET READY!</h2><p>May the quickest friend win.</p>';answered=false}if(r.stage==='results'&&r.results)results(r.results);$('gameplayers').innerHTML=[...r.players].sort((a,b)=>b.score-a.score).map(p=>'<div class="scorepill">'+esc(p.avatar)+' '+esc(p.name)+' <b>'+p.score+'</b> '+(p.answered?'✓':'')+'</div>').join('')}
- else if(r.stage==='finished'){show('finish');$('restart').classList.toggle('hide',!host);$('finishwait').classList.toggle('hide',host)}}
-function renderQuestion(q){answered=false;if(screen!=='game')show('game');let el=$('gamebody');
- if(q.mode==='reaction'){el.innerHTML='<p>Tap as soon as the button turns GREEN. Too early scores zero!</p><button id="react" class="reaction-btn">WAIT...</button>';$('react').onclick=()=>submit('GO')}
- else if(q.mode==='memory'){el.innerHTML='<p>Memorise these numbers!</p><div id="mem" class="memoryseql">● ● ● ●</div><div id="memform" class="hide"><input id="memoryanswer" class="memoryinput" inputmode="numeric" placeholder="Numbers" maxlength="10"><button id="sendmem" class="primary">LOCK ANSWER →</button></div>';$('sendmem').onclick=()=>submit($('memoryanswer').value)}
- else if(q.mode==='risk'){el.innerHTML='<h2>CHOOSE A VAULT</h2><p>Higher rewards come with bigger risks!</p><div class="choices riskoptions"><button data-answer="SAFE">🛡️ SAFE<br><small>90 PTS · 90%</small></button><button data-answer="BOLD">🔥 BOLD<br><small>190 PTS · 65%</small></button><button data-answer="WILD">💀 WILD<br><small>400 PTS · 38%</small></button></div>';wire()}
- else{let choices=q.choices||[];el.innerHTML='<p class="eyebrow">'+esc(q.helper||'BE QUICK. BE RIGHT.')+'</p><h2 '+(q.mode==='colour'?'style="color:'+q.ink.toLowerCase()+'"':'')+'>'+esc(q.prompt)+'</h2><div class="choices '+(choices.length>4?'six':'')+'">'+choices.map(v=>'<button data-answer="'+esc(v)+'">'+esc(v)+'</button>').join('')+'</div>';wire()}}
-function wire(){document.querySelectorAll('[data-answer]').forEach(b=>b.onclick=()=>submit(b.dataset.answer))}
-function submit(v){if(answered||room?.stage!=='playing')return;answered=true;socket.emit('answer',String(v),res=>{if(!res?.ok){answered=false;return toast('Answer not recorded')}document.querySelectorAll('.gamebody button').forEach(b=>b.disabled=true);let p=document.createElement('p');p.className='notice';p.textContent=(res.detail||'Submitted!')+' +'+res.earned+' points';$('gamebody').append(p)})}
-function results(arr){$('gamebody').innerHTML='<p class="eyebrow">ROUND COMPLETE</p><h2>THE SCORES ARE IN</h2><div class="resultrows">'+arr.map((p,i)=>'<div class="resultrow"><div><b>'+(i+1)+'. '+esc(p.name)+'</b><small>'+esc(p.detail)+'</small></div><strong>+'+p.earned+'</strong></div>').join('')+'</div>'}
-socket.on('room',renderRoom);socket.on('question',renderQuestion);socket.on('errorMessage',toast);
-socket.on('reveal',v=>{if($('mem'))$('mem').textContent=v.sequence.join('  ')});
-socket.on('hideMemory',()=>{if($('mem'))$('mem').textContent='? ? ? ?';if($('memform'))$('memform').classList.remove('hide')});
-socket.on('go',()=>{let b=$('react');if(b){b.classList.add('go');b.textContent='TAP NOW!'}});
-socket.on('roundResults',v=>results(v.results));socket.on('gameOver',v=>{let p=v.leaderboard[0];if(!p)return;$('winner').innerHTML='<div class="crown">🏆</div><h2>'+esc(p.avatar)+' '+esc(p.name)+'</h2><p>THE CHAMPION · '+p.score+' POINTS</p>';$('leaderboard').innerHTML=v.leaderboard.map((p,i)=>'<div class="leaderrow"><span>'+(['🥇','🥈','🥉'][i]||'#'+(i+1))+' '+esc(p.avatar)+' '+esc(p.name)+'</span><strong>'+p.score+' PTS</strong></div>').join('')});
-setInterval(()=>{if(!room||!['intro','playing','results'].includes(room.stage))return;let left=Math.max(0,room.endsAt-Date.now()),total=room.stage==='intro'?2500:room.stage==='results'?4800:room.mode==='memory'?12000:room.mode==='reaction'?10500:room.mode==='risk'?8500:11000;$('timer').textContent=(left/1000).toFixed(1);$('progress').style.width=Math.min(100,100*left/total)+'%'},100);
-socket.on('connect',()=>{let saved;try{saved=JSON.parse(localStorage.getItem('chaosSession')||'null')}catch{}if(saved?.code&&saved?.id){socket.emit('join',{code:saved.code,id:saved.id,name:localStorage.getItem('chaosName')},res=>{if(res?.ok){selfId=res.id;roomCode=res.code}else{localStorage.removeItem('chaosSession');show('home')}})}});
+const s=io({reconnection:true}),$=id=>document.getElementById(id),avatars=['🎩','🦊','🐸','🐺','👑','🐼','🐱','🦄','🦉','🤖'];
+let icon='🎩',myId=null,code=null,state=null,choice=null,bet=50,lastRound=0;
+const safe=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(message){$('toast').textContent=message;$('toast').classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('toast').classList.remove('show'),3300)}
+function show(section){['home','lobby','game','finish'].forEach(id=>$(id).classList.toggle('hide',id!==section))}
+for(const value of avatars){const b=document.createElement('button');b.textContent=value;b.setAttribute('aria-label','Avatar '+value);b.className=value===icon?'selected':'';b.onclick=()=>{icon=value;document.querySelectorAll('.avatars button').forEach(x=>x.classList.toggle('selected',x===b))};$('avatars').append(b)}
+$('name').value=localStorage.getItem('paradiseName')||'';
+const invite=new URLSearchParams(location.search).get('room');if(invite)$('code').value=invite.toUpperCase().slice(0,6);
+function connectRoom(action){const name=$('name').value.trim()||'Guest';localStorage.setItem('paradiseName',name);let details={name,avatar:icon};if(action==='join'){details.code=$('code').value.trim().toUpperCase();if(details.code.length!==6)return toast('Enter your room code')}
+ s.emit(action,details,r=>{if(!r?.ok)return toast(r?.error||'Connection failed');myId=r.id;code=r.code;localStorage.setItem('paradiseSession',JSON.stringify({id:myId,code}));history.replaceState(null,'','?room='+code);show('lobby')})}
+$('create').onclick=()=>connectRoom('create');$('join').onclick=()=>connectRoom('join');$('code').onkeydown=e=>{if(e.key==='Enter')connectRoom('join')};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(location.origin+'/?room='+code);toast('Invite link copied')}catch{toast('Share code '+code)}};
+$('start').onclick=()=>s.emit('start');$('again').onclick=()=>s.emit('again');
+document.querySelectorAll('[data-rounds]').forEach(b=>b.onclick=()=>s.emit('rounds',Number(b.dataset.rounds)));
+function playersHTML(players){return players.map(p=>'<div class="person"><span>'+safe(p.avatar)+'</span>'+safe(p.name)+(p.id===state.host?'<small>👑 HOST</small>':'')+(!p.connected?'<small>OFFLINE</small>':'')+'</div>').join('')}
+function render(r){const previous=state;state=r;code=r.code;const me=r.players.find(p=>p.id===myId),host=r.host===myId;
+ if(r.stage==='lobby'){show('lobby');$('roomcode').textContent=r.code;$('count').textContent=r.players.length+'/12';$('players').innerHTML=playersHTML(r.players);$('settings').classList.toggle('hide',!host);$('start').classList.toggle('hide',!host);$('waiting').classList.toggle('hide',host);document.querySelectorAll('[data-rounds]').forEach(b=>b.classList.toggle('selected',+b.dataset.rounds===r.rounds));return}
+ if(r.stage==='finished'){show('finish');$('again').classList.toggle('hide',!host);$('finishwait').classList.toggle('hide',host);renderFinish(r);return}
+ show('game');$('roundLabel').textContent='ROUND '+r.round+' / '+r.rounds;$('modeTitle').textContent={dice:'DICE DUEL',highlow:'HIGH OR LOW',wheel:'FORTUNE WHEEL',vault:'TREASURE VAULT'}[r.mode]||'THE PARADISE TABLE';
+ $('balance').textContent=(me?.chips??0).toLocaleString();$('scores').innerHTML=[...r.players].sort((a,b)=>b.chips-a.chips).map(p=>'<div class="score">'+safe(p.avatar)+' '+safe(p.name)+' <b>'+p.chips.toLocaleString()+'</b> '+(p.locked?'✓':'')+'</div>').join('');
+ if(r.stage==='results'){renderResults(r);return}
+ if(r.round!==lastRound||previous?.stage!=='playing'){lastRound=r.round;choice=null;bet=50;renderGame()}
+ if(me?.locked){$('submit').disabled=true;$('submit').textContent='CHOICE LOCKED ✓'}else{$('submit').disabled=false;$('submit').textContent='LOCK IN CHOICE →'}
+ for(const b of document.querySelectorAll('[data-bet]'))b.disabled=+b.dataset.bet>(me?.chips??0);
+}
+function renderGame(){if(!state)return;const mode=state.mode;
+ $('roundresults').classList.add('hide');$('choices').classList.remove('hide');$('betrow').classList.remove('hide');$('submit').classList.remove('hide');
+ const title={dice:'PREDICT THE DICE TOTAL',highlow:'HIGH OR LOW?',wheel:'PICK THE WINNING SEGMENT',vault:'CHOOSE THE HIDDEN TREASURE'}[mode];
+ const info={dice:'Two dice will roll. An exact match pays 5× your chips.',highlow:'A card from 1–13 will appear. High is 8–13. Low is 1–7. Correct picks pay 2×.',wheel:'One of six numbered segments wins. An exact match pays 5×.',vault:'One of four vaults contains treasure. The correct choice pays 4×.'}[mode];
+ $('prompt').textContent=title;$('instructions').textContent=info;
+ const options=mode==='dice'?[2,3,4,5,6,7,8,9,10,11,12]:mode==='highlow'?['HIGH','LOW']:mode==='wheel'?[0,1,2,3,4,5]:[0,1,2,3];
+ $('choices').innerHTML='';for(const val of options){let b=document.createElement('button');b.textContent=mode==='vault'?'🔒 '+(val+1):mode==='wheel'?'✦ '+(val+1):val;b.onclick=()=>{choice=val;document.querySelectorAll('#choices button').forEach(x=>x.classList.toggle('selected',x===b))};$('choices').append(b)}
+ document.querySelectorAll('[data-bet]').forEach(b=>b.classList.toggle('selected',+b.dataset.bet===bet));
+}
+document.querySelectorAll('[data-bet]').forEach(b=>b.onclick=()=>{bet=+b.dataset.bet;document.querySelectorAll('[data-bet]').forEach(x=>x.classList.toggle('selected',x===b))});
+$('submit').onclick=()=>{if(choice===null)return toast('Choose an answer first');s.emit('pick',{choice,bet},r=>{if(!r?.ok)return toast(r?.error||'Cannot lock choice');$('submit').disabled=true;$('submit').textContent='CHOICE LOCKED ✓';toast('Your prediction is locked')})};
+function renderResults(r){$('choices').classList.add('hide');$('betrow').classList.add('hide');$('submit').classList.add('hide');$('roundresults').classList.remove('hide');
+ let reveal=r.mode==='dice'?r.draw?.target:r.mode==='highlow'?r.draw?.card:r.mode==='wheel'?Number(r.draw?.segment)+1:Number(r.draw?.treasure)+1;
+ $('prompt').textContent='ROUND RESULTS';$('instructions').textContent=r.mode==='highlow'?'Revealed card':'Winning result';
+ $('roundresults').innerHTML='<div class="reveal">'+safe(reveal)+'</div>'+r.results.map((p,i)=>'<div class="resultrow"><span>'+safe(p.avatar)+' '+safe(p.name)+' · '+(p.bet?'PICK '+safe(p.guess):'NO PICK')+'</span><strong>'+(p.net>=0?'+':'')+p.net+' CHIPS</strong></div>').join('')}
+function renderFinish(r){const ranking=[...r.players].sort((a,b)=>b.chips-a.chips),winner=ranking[0];if(!winner)return;
+ $('winner').innerHTML='<div class="cup">🏆</div><h2>'+safe(winner.avatar)+' '+safe(winner.name)+'</h2><p>'+winner.chips.toLocaleString()+' FICTIONAL CHIPS</p>';
+ $('leaderboard').innerHTML=ranking.map((p,i)=>'<div class="leaderrow"><span>'+(['🥇','🥈','🥉'][i]||'#'+(i+1))+' '+safe(p.avatar)+' '+safe(p.name)+'</span><strong>'+p.chips.toLocaleString()+'</strong></div>').join('')}
+s.on('state',render);s.on('notice',toast);s.on('sessionMoved',()=>{toast('This session moved to another device');localStorage.removeItem('paradiseSession');show('home')});
+setInterval(()=>{if(!state||!['playing','results'].includes(state.stage))return;let ms=Math.max(0,state.endsAt-Date.now()),duration=state.stage==='results'?6500:16000;$('clock').textContent=(ms/1000).toFixed(1);$('bar').style.width=Math.min(100,100*ms/duration)+'%'},100);
+s.on('connect',()=>{let old;try{old=JSON.parse(localStorage.getItem('paradiseSession')||'null')}catch{}
+ if(old?.code&&old?.id)s.emit('join',{code:old.code,id:old.id,name:localStorage.getItem('paradiseName')},r=>{if(!r?.ok){localStorage.removeItem('paradiseSession');return}myId=r.id;code=r.code})});
